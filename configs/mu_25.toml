@@ -1,0 +1,9 @@
+# Default run: |mu_h| truncation at 25 (run directory mu_25/)
+mu_cut2 = 25.0
+
+# Replace with your path to the GWTC-5 O4a+O4b sensitivity injections (zenodo 19500064):
+inj_file = "/scratch/gpfs/ANDREASB/LVK_DATA/injections/19500064/samples-rpo4ab-1366933504-55469568-clipped.hdf"
+# Replace with your path to the GWTC-5 default population popsummary file (zenodo 20292639, populations/o4b-astro/popsummary_files/):
+pop_file = "/scratch/gpfs/ANDREASB/LVK_DATA/populations/o4b-astro/popsummary_files/gwtc5_updated_default_var_4_mass_TwoPeakBrokenPowerLawSmoothedMassDistribution_redshift_PowerLawRedshift_magnitude_iid_spin_magnitude_gaussian_tilt_iid_spin_orientation_popsummary_result.h5"
+# Replace with your path to the GWTC-5 Madau-Dickinson popsummary file (same directory):
+md_pop_file = "/scratch/gpfs/ANDREASB/LVK_DATA/populations/o4b-astro/popsummary_files/gwtc5_updated_madau_dickinson_mmax_mass_TwoPeakBrokenPowerLawSmoothedMassDistribution_redshift_MadauDickinsonRedshift_magnitude_iid_spin_magnitude_gaussian_tilt_iid_spin_orientation_popsummary_result.h5"

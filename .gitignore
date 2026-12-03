@@ -1,0 +1,28 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Pipeline outputs, caches and superseded material (not versioned)
+archive/
+cache/
+logs/
+mu_*/
+results*/
+*figures*/
+
+tests/
+writeups/
+
+# Local Claude Code state
+.claude/
+CLAUDE.md
+
+# Scratch computations (not versioned)
+scratch/

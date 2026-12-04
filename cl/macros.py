@@ -9,7 +9,9 @@ The CL table (<run>/CL.tex, tab:results) uses the fiducial macros for the minimu
 
 Scenarios: O4 = detection-weighted at O4a+O4b sensitivity ('det'); 3G = no selection effects ('intr').
 Branches: Min (minimum image), Sad (saddle image), Tot.
-  R_SL, R_CL [yr^-1]: Tot = Min + Sad (images).
+  R_SL, R_CL [yr^-1]: Tot = Min + Sad (images). R_SL<scen>: at the cut; RSLall<scen> (SL.tex): no cut.
+  R_CL^b = p^b(CL | cut) * R_SL^b(no cut) (the p at the cut extrapolated to all strongly lensed images), so
+         R_CL = p x the SL.tex rate exactly; deliverables.json 'rates' R_CL_* are still normalized to the cut.
   WOperc<scen><model>: percent (includes the \% sign) of the total CL rate due to WO, both branches summed:
          R_WO / (R_WO + R_GO), with R_WO, R_GO the WO-only and GO-only rates (Min + Sad), 1 sig fig.
   p(CL): Min/Sad = per-image R_CL^b / R_SL^b; Tot = per event (eq:p_CL_add): probability that an image of the event is
@@ -77,6 +79,9 @@ def collect(summ, cfg, extra=None):
     R, PB, PE = summ['rates'], summ['p_branch'], summ['p_event']
     out = {}
     O = lambda name, x: out.__setitem__(name + 'Oom', oom(x))        # every R/p macro also gets an order-of-magnitude twin
+    # R_CL^b = p^b(CL | cut) * R_SL^b(no cut): p at the cut stands for the whole population, so the rate is normalized to all
+    # strongly lensed images (the SL.tex rates), not only to those inside the cut (April, 2026-12-03)
+    r_cl = lambda b, s_, d, f, sk: PB[f'p_{b}_{s_}_{d}_f{f:g}_{CUT}_{sk}'] * R[f'R_hL_{b}_{s_}_all']
     for sn, s_ in SCEN:
         tot = 0.0
         for bn, b in BR:
@@ -95,8 +100,8 @@ def collect(summ, cfg, extra=None):
                 for sk, suf in (('mid', ''), ('lo', 'Lo'), ('hi', 'Hi')):
                     rt = 0.0
                     for bn, b in BR:
-                        r = R[f'R_CL_{b}_{s_}_{d}_f{f:g}_{CUT}_{sk}']
                         pv = PB[f'p_{b}_{s_}_{d}_f{f:g}_{CUT}_{sk}']
+                        r = r_cl(b, s_, d, f, sk)
                         nm = f'{bn}{mn}{dsuf}{suf}'
                         rt += r; O(f'RCL{sn}{nm}', r); O(f'pCL{sn}{nm}', pv)
                         r, pv = (fmtr(x, 1) for x in (r, pv))      # every p / R macro (central, Lo, Hi): 1 sig fig, sci. below 0.1
@@ -112,8 +117,8 @@ def collect(summ, cfg, extra=None):
                 pw, pg = PB[f'p_{b}_{s_}_WO_f{f:g}_{CUT}_mid'], PB.get(f'p_{b}_{s_}_GO_f{f:g}_{CUT}_mid', 0.0)
                 out[f'_dom{sn}{bn}{mn}'] = 'WO' if pw > pg else 'GO'          # internal (not written): which dominates
             # WO percentage of the total rate: R_WO / (R_WO + R_GO), branches summed
-            rw = sum(R[f'R_CL_{b}_{s_}_WO_f{f:g}_{CUT}_mid'] for _, b in BR)
-            rg = sum(R[f'R_CL_{b}_{s_}_GO_f{f:g}_{CUT}_mid'] for _, b in BR)
+            rw = sum(r_cl(b, s_, 'WO', f, 'mid') for _, b in BR)
+            rg = sum(r_cl(b, s_, 'GO', f, 'mid') for _, b in BR)
             out[f'WOperc{sn}{mn}'] = (fmt(100 * rw / (rw + rg), 1, dec_lo=-4) if rw + rg > 0 else '0') + '\\,\\%'
             # how much larger p(CL) is with no |mu_h| cut than at the run's cut: p_all / p_cut (fiducial A, central Sigma_sh)
             for bn, num, den in [(bn, PB[f'p_{b}_{s_}_{D}_f{f:g}_all_mid'], PB[f'p_{b}_{s_}_{D}_f{f:g}_{CUT}_mid'])

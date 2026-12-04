@@ -1,4 +1,5 @@
 # Default run: |mu_h| truncation at 25 (run directory mu_25/)
+run = "mu_25"             # output directory (paper_figures.ipynb, RUN)
 mu_cut2 = 25.0
 
 # Replace with your path to the GWTC-5 O4a+O4b sensitivity injections (zenodo 19500064):

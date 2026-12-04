@@ -2,10 +2,12 @@
 
     python main.py all            # every stage (skips stages whose cache exists)
     python main.py tables|tau|selection|deliver|wheresel|rclm|tdelay|macros|wofig [--force]
-    python main.py deliver --config configs/v26_like.toml --tag _vuj     # Vujeva-like population -> mu_25_vuj/
+    python main.py deliver --config configs/v26_like.toml    # Vujeva-like population -> v26_like/
 
-Every output goes to the run directory <run>/ (default cl.config.run_name: 'mu_25' for the fiducial cut |mu_h| < 25,
-'mu_25_vuj' with --tag _vuj; override with --run). Caches are shared across runs in cache/ (tagged ones carry the tag).
+Every output goes to the run directory <run>/: the config's `run` (configs/*.toml), else cl.config.run_name ('mu_25' for
+the fiducial cut |mu_h| < 25); --run overrides. Caches are shared across runs in cache/; the population-dependent ones carry
+the config's `tag` (--tag overrides), and every y- or population-dependent cache stores a stamp (y grid, config values) and
+is rebuilt when it does not match. cache/tables.npz is rebuilt on the union of the ranges if a run's population falls outside.
   tables     cache/tables.npz       per-subhalo GO/WO cross-section tables (dimensionless)
   tau        cache/tau.npz          I_b(y; z_l, z_s) for every component, dI/dln m at z_s = 2
   selection  cache/selection.npz    P_b(y, z_s), p_det(d_L_eff, z_s), SNR calibration, time-in-band weights
@@ -25,7 +27,7 @@ import time
 
 import numpy as np
 
-from cl.config import Config, load, run_name
+from cl.config import Config, load, run_name, cache_stamp, stamp_ok, SEL_KEYS
 from cl.grids import Grids
 from cl import cosmo as cc
 from cl import subhalo as sh
@@ -62,8 +64,14 @@ def get_cbar(force=False):
 
 def stage_tables(cfg, g, force=False, force_wo2=False):
     path = f'{CACHE}/tables.npz'
+    rg = None
     if os.path.exists(path) and not force:
         out = dict(np.load(path))
+        rg = tu.ranges(cfg, g, get_cbar())                 # (kappa_s, r_s/xi_F, xi_E/xi_F) range of this run's population
+        if not all(out[f'range_{k}'][0] <= lo * (1 + 1e-9) and hi <= out[f'range_{k}'][1] * (1 + 1e-9) for k, (lo, hi) in rg.items()):
+            log('tables: the cached tables do not cover this population; rebuilding on the union of both ranges')
+            rg = {k: (min(lo, out[f'range_{k}'][0]), max(hi, out[f'range_{k}'][1])) for k, (lo, hi) in rg.items()}
+            return _build_tables(cfg, g, path, rg)
         if 'wo_nfw_ly_res' not in out:                      # resolved/unresolved split of the WO tables (cl/wo_split.py): cheap, reuses the tables
             from cl import wo_split
             log('tables: resolved/unresolved WO split')
@@ -79,9 +87,11 @@ def stage_tables(cfg, g, force=False, force_wo2=False):
             out.update(go.build_nfw_sad_table(out['range_ks']))
             np.savez(path, **out)
         return _gsis_on_grid(cfg, g, out, path)
-    cb = get_cbar()
     log('tables: population ranges')
-    rg = tu.ranges(cfg, g, cb)
+    return _build_tables(cfg, g, path, tu.ranges(cfg, g, get_cbar()))
+
+
+def _build_tables(cfg, g, path, rg):
     log('  ', {k: (f'{v[0]:.3g}', f'{v[1]:.3g}') for k, v in rg.items()})
     out = tb.build_tables(cfg, g, rg, log=log)
     out.update({f'range_{k}': np.array(v) for k, v in rg.items()})
@@ -118,7 +128,7 @@ def stage_tau(cfg, g, tables, force=False):
             and str(np.load(path).get('wo2_nfw_ell', 'printed')) == ell
             and str(np.load(path).get('wo2_method', 'v12')) == str(tables.get('wo2_method', 'v12'))
             and str(np.load(path).get('nfw_mode', 'draft')) == cfg.nfw_mode       # NFW GO area convention
-            and np.load(path)['I_gsis_go'].shape[0] == len(g.y)):
+            and stamp_ok(np.load(path), cache_stamp(cfg, g))):             # y grid and subhalo population
         d = dict(np.load(path))
         I = {k[2:]: v for k, v in d.items() if k.startswith('I_')}
         dI = {k[3:]: v for k, v in d.items() if k.startswith('dI_')}
@@ -126,7 +136,7 @@ def stage_tau(cfg, g, tables, force=False):
     log('tau: integrating over subhalo mass and concentration')
     I, dI = tu.compute_I(cfg, g, get_cbar(), tables)
     np.savez(path, **{f'I_{k}': v for k, v in I.items()}, **{f'dI_{k}': v for k, v in dI.items()}, wo2_nfw_ell=np.array(ell),
-             wo2_method=np.array(str(tables.get('wo2_method', 'v12'))), nfw_mode=np.array(cfg.nfw_mode))
+             wo2_method=np.array(str(tables.get('wo2_method', 'v12'))), nfw_mode=np.array(cfg.nfw_mode), **cache_stamp(cfg, g))
     return I, dI
 
 
@@ -136,7 +146,7 @@ def rate_model(cfg, hp):
 
 def stage_selection(cfg, g, force=False):
     path = f'{CACHE}/selection{GTAG}.npz'
-    if os.path.exists(path) and not force:
+    if os.path.exists(path) and not force and stamp_ok(np.load(path), cache_stamp(cfg, g, SEL_KEYS)):
         return dict(np.load(path))
     from cl.selection import load_injections, Selection, branch_pdet
     hp = median_hyper(cfg.pop_file)
@@ -217,13 +227,14 @@ def stage_deliver(cfg, g, I, sel, tables):
     rm = rate_model(cfg, hp)
     path = f'{CACHE}/tau_variants{TAG}{GTAG}.npz'
     others = [m for m in ('exact', 'extent', 'draft') if m != cfg.nfw_mode]
-    if os.path.exists(path) and set(others) <= set(np.load(path).files) and len(np.load(path)[others[0]]) == len(g.y):
+    if (os.path.exists(path) and set(others) <= set(np.load(path).files)
+            and stamp_ok(np.load(path), cache_stamp(cfg, g))):
         V = dict(np.load(path))
     else:
         log('deliver: optical depths with the approximate NFW areas')
         V = {mode: tu.compute_I(cfg, g, get_cbar(), tables, nfw_mode=mode)[0]['nfw_go']
              for mode in ('exact', 'extent', 'draft') if mode != cfg.nfw_mode}
-        np.savez(path, **V)
+        np.savez(path, **V, **cache_stamp(cfg, g))
     ratio = np.where(tables['gsis_go_sad'] > 0,
                      tables['gsis_go_sad_deltoid'] / np.maximum(tables['gsis_go_sad'], 1e-300), 0.0)
     variants = {f'nfw_{m}': dict(I, nfw_go=V[m]) for m in others}
@@ -233,17 +244,16 @@ def stage_deliver(cfg, g, I, sel, tables):
     if (os.path.exists(pg) and float(np.load(pg)['m_split']) == cfg.m_split and np.load(pg)['nfw_go'].shape == I['nfw_go'].shape
             and 'nfw_wodom_sad' in np.load(pg).files and str(np.load(pg).get('wo2_nfw_ell', 'printed')) == str(tables.get('wo2_nfw_ell', 'printed'))
             and str(np.load(pg).get('wo2_method', 'v12')) == str(tables.get('wo2_method', 'v12'))
-            and str(np.load(pg).get('nfw_mode', 'draft')) == cfg.nfw_mode):
-        I_gt = {k: v for k, v in np.load(pg).items() if k not in ('m_split', 'wo2_nfw_ell', 'wo2_method', 'nfw_mode')}
+            and str(np.load(pg).get('nfw_mode', 'draft')) == cfg.nfw_mode and stamp_ok(np.load(pg), cache_stamp(cfg, g))):
+        I_gt = {k: v for k, v in np.load(pg).items()
+                if k not in ('m_split', 'wo2_nfw_ell', 'wo2_method', 'nfw_mode', 'stamp_y', 'stamp_cfg')}
     else:
         log(f'deliver: optical depths from subhalos above {cfg.m_split:g} Msun')
         I_gt = tu.compute_I(cfg, g, get_cbar(), tables, m_lo=cfg.m_split)[0]
         np.savez(pg, m_split=cfg.m_split, wo2_nfw_ell=np.array(str(tables.get('wo2_nfw_ell', 'printed'))),
                  wo2_method=np.array(str(tables.get('wo2_method', 'v12'))),
-                 nfw_mode=np.array(cfg.nfw_mode), **I_gt)
+                 nfw_mode=np.array(cfg.nfw_mode), **I_gt, **cache_stamp(cfg, g))
     res, summ = deliver.run(cfg, g, I, sel, rm, tables, get_cbar(), log=log, I_variants=variants, I_gt=I_gt)
-    log('deliver: Vujeva et al. setup check')
-    summ['vujeva_setup_check'] = deliver.vujeva_setup_check(cfg, tables, get_cbar())
     summ['config'] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in cfg.asdict().items()}
     np.savez(f'{OUT}/deliverables.npz', **res)
     with open(f'{OUT}/deliverables.json', 'w') as fh:
@@ -277,15 +287,16 @@ def main():
                                       'all'])
     ap.add_argument('--config', default=None)
     ap.add_argument('--force', action='store_true')
-    ap.add_argument('--tag', default='', help='suffix of the population-dependent caches; default run name gets it too')
-    ap.add_argument('--run', default=None, help='output directory (default: cl.config.run_name, e.g. mu_25)')
+    ap.add_argument('--tag', default=None, help='suffix of the population-dependent caches (default: the config\'s `tag`)')
+    ap.add_argument('--run', default=None, help='output directory (default: the config\'s `run`, else cl.config.run_name, '
+                                                'e.g. mu_25)')
     a = ap.parse_args()
     os.makedirs(CACHE, exist_ok=True)
     global TAG, OUT, GTAG
-    TAG = a.tag
     cfg = load(a.config)
+    TAG = cfg.tag if a.tag is None else a.tag
     GTAG = grid_tag(cfg)
-    OUT = a.run or run_name(cfg, TAG)
+    OUT = a.run or cfg.run or run_name(cfg, TAG)
     os.makedirs(f'{OUT}/figures', exist_ok=True)
     log(f'run directory: {OUT}/')
     g = Grids(cfg)
@@ -326,7 +337,7 @@ def main():
     if st == 'tdelay':
         from cl import timedelay as td
         res, summ = td.run_stage(cfg, g, I, sel, tables, rate_model(cfg, None), get_cbar(), cache=CACHE, out=OUT,
-                                 tag=TAG + GTAG, force=a.force, log=log)
+                                 tag=TAG + GTAG, force=a.force, log=log, stamp=cache_stamp(cfg, g))
         log('tdelay:', summ['macros'])
         write_macros(cfg, sel=sel)
         return
@@ -337,7 +348,8 @@ def main():
     stage_deliver(cfg, g, I, sel, tables)
     if st == 'all':
         from cl import timedelay as td
-        td.run_stage(cfg, g, I, sel, tables, rate_model(cfg, None), get_cbar(), cache=CACHE, out=OUT, tag=TAG + GTAG, log=log)
+        td.run_stage(cfg, g, I, sel, tables, rate_model(cfg, None), get_cbar(), cache=CACHE, out=OUT, tag=TAG + GTAG, log=log,
+                     stamp=cache_stamp(cfg, g))
         write_macros(cfg, sel=sel)
     log('done')
 

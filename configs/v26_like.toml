@@ -1,4 +1,6 @@
 # Mimics Vujeva et al.'s subhalo population: SHMF 1e7-1e9 Msun, Sigma_sub = 0.075 kpc^-2 (otherwise fiducial)
+run = "v26_like"          # output directory (read by paper_figures.ipynb, VUJ)
+tag = "_v26_like"         # suffix of its population-dependent caches (cache/tau_v26_like.npz, ...)
 m_min = 1e7
 m_max = 1e9
 log10_sigma_sh = -1.1249387366082999   # log10(0.075)

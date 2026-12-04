@@ -6,6 +6,8 @@ Values follow the paper (main.tex and its wave-optics appendix).
 from dataclasses import dataclass, field, asdict, replace
 import tomllib
 
+import numpy as np
+
 LVK = '/scratch/gpfs/ANDREASB/LVK_DATA'
 OTHER_FIGS = 'other_figures'           # figures that do not depend on the |mu_h| cut (paper_figures.ipynb, scripts/*.py)
 
@@ -78,8 +80,7 @@ class Config:
     # ---- fixed lens geometry for the intrinsic plots (Vujeva et al. comparison) ----
     zl_fixed: float = 0.5
     xiE_vujeva: float = 9.4             # kpc, host Einstein radius of Vujeva et al.
-    p_vujeva: float = 3.1e-4            # their P(N_im > 5), cited value (range 1.7e-4 - 3.1e-4; was 2.8e-4)
-    sigma_sub_vujeva: float = 0.025     # their Sigma_sub [kpc^-2]; their number is rescaled linearly to ours
+    p_vujeva: float = 3.1e-4            # their P(N_im > 5 | |mu_h| > 25), published (range 1.7e-4 - 3.1e-4); authors: ~3x low
 
     # ---- numerical grids ----
     n_y: int = 120                      # |u - 1| grid, log-spaced in [y_min, 1]
@@ -92,6 +93,10 @@ class Config:
     n_sigma: int = 48                   # host velocity dispersion nodes
     mh_grid: tuple = (11.0, 14.0, 31)   # log10 M_h grid for p(CL | M_h)
     zs_fixed: float = 2.0
+
+    # ---- run identity (main.py; the command-line --run / --tag override these) ----
+    run: str = ''                       # output directory; '' -> run_name(cfg, tag), e.g. 'mu_25'
+    tag: str = ''                       # suffix of the population-dependent caches (tau, tau_variants, tau_gt, tdelay)
 
     @property
     def cut_keys(self):
@@ -126,3 +131,24 @@ def run_name(cfg, tag=''):
     """Output directory of a run: 'mu_25' for the fiducial cut |mu_h| < 25, plus the population tag ('_vuj' -> 'mu_25_vuj').
     Every output of main.py goes there (figures of paper_figures.ipynb in <run>/figures/); caches stay in cache/."""
     return f'mu_{cfg.mu_cut2:g}' + (f"_{tag.lstrip('_')}" if tag else '')
+
+
+# Config fields that change the subhalo optical depths I_b (cache/tau*, tau_variants*, tau_gt*, tdelay*), and those that
+# change the selection cache (cache/selection*). Caches store them (cache_stamp) and are rebuilt when they differ.
+POP_KEYS = ('alpha', 'm0', 'm_min', 'm_max', 'sigma_log10c', 'dz_infall', 'k_gsis', 'f_zeta', 'f0', 'rho_min',
+            'a_unres_xiF2', 'n_rho', 'n_fail', 'n_m', 'n_c', 'n_tl', 'n_zs', 'zs_max')
+SEL_KEYS = ('rho_det', 'snr_noise_shift', 'complete_factor', 'md_R0', 'md_gamma', 'md_kappa', 'md_zp', 'vdf_phi_star',
+            'vdf_sigma_star', 'vdf_alpha', 'vdf_beta', 'n_tl', 'n_zs', 'zs_max')
+
+
+def cache_stamp(cfg, g, keys=POP_KEYS):
+    """Identity of a cache: the y grid (the |mu_h| cuts are grid nodes, so two cuts give different grids of the same
+    size) and the config values in `keys`."""
+    return {'stamp_y': np.asarray(g.y, float), 'stamp_cfg': np.array([float(getattr(cfg, k)) for k in keys])}
+
+
+def stamp_ok(d, stamp):
+    """True if the loaded cache `d` (dict or NpzFile) carries `stamp` (missing stamp -> False: rebuild)."""
+    files = d.files if hasattr(d, 'files') else d
+    return all(k in files and np.shape(d[k]) == np.shape(v) and np.array_equal(d[k], v) for k, v in stamp.items())
+

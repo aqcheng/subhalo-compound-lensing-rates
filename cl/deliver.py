@@ -513,28 +513,3 @@ def fixed_geometry(cfg, tables, cbar, sigs, nfw_modes=('exact', 'extent', 'draft
         res[f'fx_where_f{f:g}'] = H
     res['fx_where_mu'], res['fx_where_m'] = mu_map, m
     return res, summ
-
-
-def vujeva_setup_check(cfg, tables, cbar, M_host=None):
-    """CDM minimum-image p(CL | |mu_m| region), GO and GO+WO, at z_s = 2, z_l = 0.5 for the xi_E = 9.4 kpc host,
-    with our population and with Vujeva et al.'s (Sigma_sub = 0.025 kpc^-2 in the eq:shmf convention, i.e. times
-    G(M_h, z_l) like ours; 1e7 <= m <= 1e9)."""
-    from dataclasses import replace
-    zl = cfg.zl_fixed
-    if M_host is None:
-        Deff_kpc = cc.D_A(zl) * cc.D_A12(zl, cfg.zs_fixed) / cc.D_A(cfg.zs_fixed) * 1e3
-        M_host = float(hosts.M_host_of_sigma(cc.C_KMS * np.sqrt(cfg.xiE_vujeva / (4 * np.pi * Deff_kpc)), zl))
-    out = {}
-    ls = float(np.log10(cfg.sigma_sub_vujeva))
-    for lab, kw in (('ours', {}), ('Sigma_0.025', dict(log10_sigma_sh=ls)), ('m_1e7_1e9', dict(m_min=1e7, m_max=1e9)),
-                    ('Sigma_0.025_m_1e7_1e9', dict(log10_sigma_sh=ls, m_min=1e7, m_max=1e9))):
-        c = replace(cfg, **kw)
-        res, _ = fixed_geometry(c, tables, cbar, {'mid': c.sigma_sh}, nfw_modes=(c.nfw_mode,))
-        y = res['fx_y']; mu = (1 + y) / y
-        w = 2 * y * Grids.trap_w(y)
-        for d in ('GO', 'GO+WO'):
-            p = res[f'fx_cmu_m_{d}_f0_mid']
-            out[f'{lab}_{d}'] = {name: float((w[s] @ p[s]) / w[s].sum()) for name, s in
-                                 (('mu_lt5', mu < 5), ('mu_5_10', (mu > 5) & (mu < 10)), ('mu_gt5', mu > 5),
-                                  ('mu_gt25', mu > 25))}
-    return out

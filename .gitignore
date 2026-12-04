@@ -14,6 +14,7 @@ archive/
 cache/
 logs/
 mu_*/
+v26_like/
 results*/
 *figures*/
 

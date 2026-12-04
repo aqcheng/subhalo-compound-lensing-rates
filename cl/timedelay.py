@@ -35,6 +35,7 @@ from . import xsec_go as go
 from .lensfuncs import XSW, half_axes, h_nfw
 from .rates import tau0
 from .deliver import Deliver, FID
+from .config import stamp_ok
 
 LN10 = np.log(10.0)
 TD_EDGES = np.arange(-7.0, 7.0 + 1e-9, 0.05)          # log10(Delta t_0 / s); rev4 dev: weight in -5.2 ... 5.9
@@ -348,7 +349,7 @@ def macros(summ):
 
 
 def run_stage(cfg, g, I, sel, tables, rate_model, cbar, cache='cache', out='mu_25', tag='', force=False,
-              log=print, cut=None):
+              log=print, cut=None, stamp=None):
     """Stage 'tdelay': histograms -> cache/tdelay{tag}.npz; distributions -> <out>/tdelay.{npz,json} (out = run directory)."""
     cut = cut or cfg.cut_fiducial
     path = f'{cache}/tdelay{tag}.npz'
@@ -356,11 +357,13 @@ def run_stage(cfg, g, I, sel, tables, rate_model, cbar, cache='cache', out='mu_2
     if os.path.exists(path) and not force:
         H = dict(np.load(path))
         if (len(H['edges']) != len(TD_EDGES) or str(H['cut']) != cut or str(H['nfw_mode']) != cfg.nfw_mode
-                or int(H.get('n_sub', 1)) != N_SUB or str(H.get('td_def', 'lam_ell2')) != TD_DEF):
+                or int(H.get('n_sub', 1)) != N_SUB or str(H.get('td_def', 'lam_ell2')) != TD_DEF
+                or (stamp is not None and not stamp_ok(H, stamp))):           # y grid / subhalo population
             H = None
     if H is None:
         log('tdelay: histograms of the GO optical depth in Delta t_0')
         H = compute_td_hist(cfg, g, cbar, tables, cut=cut)
+        H.update(stamp or {})
         np.savez(path, **H)
     log('tdelay: rate-weighted distributions')
     res, summ = td_distribution(cfg, g, I, sel, rate_model, H)
